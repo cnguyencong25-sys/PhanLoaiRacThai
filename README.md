@@ -2,6 +2,8 @@
 
 Ứng dụng khoanh từng vật trong ảnh và gán một trong sáu nhãn vật liệu. Nhóm tổng hợp **4.000 ảnh từ 11 nguồn**, chuẩn hóa nhãn thành 5.700 khung và huấn luyện YOLO26s từ trọng số COCO trên Google Colab với GPU T4.
 
+[Danh mục đường dẫn cố định cho báo cáo](Dan_chung_GitHub.md)
+
 ## Chạy thử trên máy
 
 Tải thư mục [Web](Web/) về máy, giữ ba tệp cùng thư mục và mở [index.html](Web/index.html) bằng Chrome hoặc Edge. Khi trạng thái chuyển sang **Đã sẵn sàng**, chọn hoặc kéo thả ảnh JPG, PNG hay WebP. Ngưỡng mặc định là 25%. Có thể điều chỉnh ngưỡng rồi tải ảnh đã vẽ khung.
