@@ -1,0 +1,77 @@
+# YOLO26s COCO | Waste6 | Google Colab T4 | Ultralytics 8.4.260
+# Cấu hình cho Ultralytics CLI. Giải nén thư mục Waste6_T4 vào /content.
+# Chỉ cần data.yaml, images/ và labels/. Bỏ qua weights/ và finetune.json.
+# Nếu giải nén vào nơi khác, cập nhật dòng data.
+
+task: detect
+mode: train
+model: yolo26s.pt
+data: /content/Waste6_T4/data.yaml
+pretrained: true
+resume: false
+freeze: 0
+single_cls: false
+fraction: 1.0
+
+# 3.200 ảnh train, 400 val, giữ riêng 400 test.
+epochs: 40
+patience: 10
+imgsz: 640
+batch: 8
+nbs: 32
+device: 0
+workers: 2
+amp: true
+cache: false
+rect: false
+multi_scale: 0.0
+seed: 42
+deterministic: true
+
+# AdamW và lịch học cosine
+optimizer: AdamW
+lr0: 0.0005
+lrf: 0.05
+cos_lr: true
+momentum: 0.90
+weight_decay: 0.0005
+warmup_epochs: 3.0
+warmup_momentum: 0.80
+warmup_bias_lr: 0.0
+
+# Sáu lớp có cùng 760 khung mỗi lớp trong train.
+box: 7.5
+cls: 0.5
+dfl: 1.5
+cls_pw: 0.0
+
+# Tăng cường dữ liệu train, tắt mosaic trong 10 epoch cuối.
+hsv_h: 0.015
+hsv_s: 0.45
+hsv_v: 0.35
+degrees: 10.0
+translate: 0.10
+scale: 0.35
+shear: 0.0
+perspective: 0.0
+flipud: 0.0
+fliplr: 0.5
+mosaic: 0.35
+close_mosaic: 10
+mixup: 0.0
+cutmix: 0.0
+copy_paste: 0.0
+
+# Kiểm chứng trên val, lưu kết quả vào thư mục riêng.
+val: true
+split: val
+conf: 0.001
+iou: 0.70
+max_det: 100
+project: /content/Waste6_coco_runs
+name: yolo26s_coco_40e
+exist_ok: false
+save: true
+save_period: 10
+plots: true
+verbose: false

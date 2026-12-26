@@ -1,0 +1,172 @@
+# 01. Kiểm tra GPU cho YOLO26s COCO · Waste6
+!nvidia-smi --query-gpu=name,memory.total --format=csv
+
+# 02. Cài môi trường đã dùng để kiểm tra cấu hình
+%pip install -q --disable-pip-version-check ultralytics==8.4.260
+
+# 03. Xác nhận thiết bị và thư viện
+import os, hashlib, zipfile, csv, json, time, math, shutil, yaml
+from pathlib import Path
+from collections import Counter
+os.environ['YOLO_VERBOSE'] = 'False'
+import torch, ultralytics
+from ultralytics import YOLO
+from ultralytics.utils import LOGGER
+LOGGER.setLevel(30)
+assert torch.cuda.is_available(), 'Cần kết nối GPU'
+assert ultralytics.__version__ == '8.4.260'
+print(torch.cuda.get_device_name(0), torch.__version__, ultralytics.__version__)
+
+# 04. Đường dẫn và thông tin gói mới
+ARCHIVE = Path('/content/Waste6_COCO40.zip')
+ROOT = Path('/content/Waste6_T4')
+SIZE = 1103219619
+DIGEST = '150230e88848cbe1bf978ac982cd8f6f7f3291e7383bc2a8b489c5f515826fd5'
+NAMES = ['cardboard','glass','metal','paper','plastic','trash']
+print('Dung lượng đã tải', ARCHIVE.stat().st_size, '/', SIZE)
+
+# 05. Theo dõi truyền dữ liệu bằng một thanh tiến độ duy nhất
+from tqdm.notebook import tqdm
+with tqdm(total=SIZE, unit='B', unit_scale=True, desc='Waste6') as progress:
+    while progress.n < SIZE:
+        current = ARCHIVE.stat().st_size
+        assert current <= SIZE, 'Kiểm tra lại dung lượng ZIP'
+        progress.update(current - progress.n)
+        if current < SIZE:
+            time.sleep(5)
+with ARCHIVE.open('rb') as f:
+    assert hashlib.file_digest(f, 'sha256').hexdigest() == DIGEST, 'ZIP sai mã SHA-256'
+print('Đã xác nhận gói Waste6 COCO 40 epoch')
+
+# 06. Giải nén gói đã xác thực
+with zipfile.ZipFile(ARCHIVE) as z:
+    assert 'Waste6_T4/yolo26s.pt' in z.namelist()
+    assert not any(k.endswith('/best.pt') for k in z.namelist())
+    z.extractall('/content')
+DATA = ROOT/'data.yaml'
+WEIGHTS = ROOT/'yolo26s.pt'
+assert list(yaml.safe_load(DATA.read_text())['names'].values()) == NAMES
+print('Thứ tự lớp', NAMES)
+
+# 07. Đối chiếu 4.000 ảnh và các nhóm độc lập
+with (ROOT/'manifest.csv').open(encoding='utf-8-sig') as f:
+    rows = list(csv.DictReader(f))
+assert len(rows) == len({r['sha256'] for r in rows}) == 4000
+groups = {}
+for r in rows:
+    assert groups.setdefault(r['group_id'], r['split']) == r['split']
+    assert (ROOT/r['image']).is_file() and (ROOT/r['label']).is_file()
+print(len(rows), 'ảnh |', len(groups), 'nhóm ảnh không giao nhau')
+
+# 08. Kiểm tra phân bố khung, giữ riêng test
+for part, size, count in [('train',3200,760), ('val',400,95), ('test',400,95)]:
+    items = [r for r in rows if r['split']==part]
+    labels = Counter(int(line.split()[0]) for r in items
+                     for line in (ROOT/r['label']).read_text().splitlines())
+    assert len(items)==size and labels==Counter({i:count for i in range(6)})
+    print(part, size, 'ảnh |', sum(labels.values()), 'khung |', count, 'khung/lớp')
+
+# 09. Nạp đúng bản YOLO26s pretrained COCO để bắt đầu lượt mới
+model = YOLO(str(WEIGHTS))
+assert model.task == 'detect' and model.model.yaml['scale']=='s'
+assert len(model.names)==80 and model.names[39]=='bottle'
+print(WEIGHTS.name, '· 80 lớp COCO → 6 lớp Waste6')
+
+# 10. Cấu hình huấn luyện trên T4
+from ultralytics.cfg import get_cfg
+CFG = yaml.safe_load((ROOT/'coco40.yaml').read_text())
+for k in ('model','task','mode'):
+    CFG.pop(k)
+CFG['data'] = str(DATA)
+assert CFG['pretrained'] and not CFG['resume'] and CFG['split']=='val'
+assert (CFG['epochs'], CFG['patience'], CFG['batch'], CFG['imgsz']) == (40,10,8,640)
+assert (CFG['optimizer'], CFG['lr0'], CFG['mosaic']) == ('AdamW',0.0005,0.35)
+_ = get_cfg(overrides=CFG)
+print(json.dumps(CFG, indent=2))
+
+# 11. Một thanh tiến độ duy nhất cho cả 40 epoch
+import ipywidgets as widgets
+from IPython.display import display
+bar = widgets.IntProgress(min=0, max=100, layout=widgets.Layout(width='95%'))
+label = widgets.Label(value='Đang chuẩn bị')
+def start_epoch(t):
+    t.waste_step = 0
+    bar.value = 0
+    label.value = f'Epoch {t.epoch+1}/{t.epochs} · Train'
+def train_batch(t):
+    t.waste_step += 1
+    if t.waste_step % 20 == 0:
+        n = len(t.train_loader)
+        bar.value = round(100*t.waste_step/n)
+        label.value = f'Epoch {t.epoch+1}/{t.epochs} · Train {t.waste_step}/{n}'
+
+# 12. Tiến độ validation cũng cập nhật tại chỗ
+def val_begin(v):
+    v.waste_step = 0
+    bar.value = 0
+    label.value = 'Validation'
+def val_batch(v):
+    v.waste_step += 1
+    n = len(v.dataloader)
+    if v.waste_step % 5 == 0 or v.waste_step == n:
+        bar.value = round(100*v.waste_step/n)
+        label.value = f'Validation {v.waste_step}/{n}'
+LOG = []
+METRICS = ['epoch','train_loss','val_loss','P','R','macro_F1','mAP50','mAP95','lr',*NAMES]
+print('Theo dõi mỗi epoch và lưu AP50–95 của cả sáu lớp')
+
+# 13. Đọc kết quả epoch từ Ultralytics
+def metrics_row(t):
+    with t.csv.open(encoding='utf-8-sig') as f:
+        row = list(csv.DictReader(f,skipinitialspace=True))[-1]
+    d = {k.strip():float(v) for k,v in row.items()}
+    def loss(p):
+        return sum(v for k,v in d.items() if k.startswith(p+'/') and k.endswith('_loss'))
+    b = t.validator.metrics.box
+    f1 = float(b.f1.mean()) if len(b.f1) else 0.0
+    vals = [int(d['epoch']),loss('train'),loss('val'),float(b.mp),float(b.mr),f1,
+            float(b.map50),float(b.map),d['lr/pg0'],*map(float,b.maps)]
+    return dict(zip(METRICS,vals))
+
+# 14. Lưu một dòng CSV và hiển thị một dòng cho mỗi epoch
+def report(t):
+    d = metrics_row(t)
+    LOG.append(d)
+    with (t.save_dir/'waste6.csv').open('w', newline='') as f:
+        writer = csv.DictWriter(f,fieldnames=METRICS)
+        writer.writeheader()
+        writer.writerows(LOG)
+    mark = ' ★' if t.best_fitness==t.fitness else ''
+    print(('{epoch:02}/40 | train {train_loss:.3f} val {val_loss:.3f} | P {P:.1%} R {R:.1%} F1 {macro_F1:.1%}'
+           ' | mAP50 {mAP50:.2%} mAP50–95 {mAP95:.2%} | LR {lr:.2e}').format(**d)+mark, flush=True)
+
+# 15. Gắn callback một lần cho lượt mới
+events = {'on_train_epoch_start':start_epoch,'on_train_batch_end':train_batch,
+          'on_val_start':val_begin,'on_val_batch_end':val_batch,'on_model_save':report}
+for event,fn in events.items():
+    if fn not in model.callbacks[event]:
+        model.add_callback(event,fn)
+print('★ đánh dấu checkpoint tốt nhất theo mAP50–95 trên val')
+
+# 16. Huấn luyện, giữ nguyên test
+assert not LOG, 'Lượt train đã chạy. Không khởi động lại từ đầu.'
+display(label,bar)
+metrics = model.train(**CFG)
+RUN = model.trainer.save_dir
+label.value = 'Hoàn tất'
+print('Kết quả', RUN)
+
+# 17. Kiểm tra tệp kết quả trước khi tải về
+for path in [RUN/'weights/best.pt', RUN/'results.csv', RUN/'waste6.csv']:
+    assert path.is_file(), str(path)
+    print(path.name, path.stat().st_size, 'byte')
+
+# 18. Tải mô hình và lịch sử về máy
+from google.colab import files
+result_zip = RUN.parent/(RUN.name+'_results.zip')
+with zipfile.ZipFile(result_zip,'w',compression=zipfile.ZIP_DEFLATED) as z:
+    for p in [RUN/'weights/best.pt',RUN/'weights/last.pt',RUN/'args.yaml',DATA,ROOT/'coco40.yaml',*RUN.glob('*.csv'),*RUN.glob('*.png')]:
+        if p.is_file():
+            z.write(p,p.name)
+print(result_zip)
+files.download(str(result_zip))

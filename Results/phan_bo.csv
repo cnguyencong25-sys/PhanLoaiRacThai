@@ -1,0 +1,5 @@
+split,images,one_box,multiple_boxes,multiple_classes,boxes,cardboard,glass,metal,paper,plastic,trash
+train,3200,2337,863,314,4560,760,760,760,760,760,760
+val,400,292,108,39,570,95,95,95,95,95,95
+test,400,292,108,39,570,95,95,95,95,95,95
+total,4000,2921,1079,392,5700,950,950,950,950,950,950
